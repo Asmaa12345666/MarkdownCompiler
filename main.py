@@ -16,6 +16,7 @@ Usage:
     python main.py file.md --report     # also write report.html (tokens, tree, LL(1) ...)
     python main.py file.md --symbols    # also print the Symbol Table (all headings)
     python main.py file.md --optimize   # also print the tree before / after optimization
+    python main.py file.md --ir         # intermediate code -> optimization -> code generation
     python main.py --ll1                # LL(1) part (ll1.py)
     python main.py --help
 """
@@ -32,6 +33,7 @@ from parser import Parser
 from generator import generate, save
 from generator import generate_report, ll1_data, to_prefix, leftmost_derivation
 from semantic import analyze, show_symbols
+import intermediate
 
 
 def read_file(filename):
@@ -99,7 +101,7 @@ def optional_module(name):
 
 def compile_file(input_file, output_file, show_tokens, show_ast, show_tree,
                  show_prefix=False, show_derivation=False, report_file=None,
-                 show_symbols_table=False, show_optimize=False):
+                 show_symbols_table=False, show_optimize=False, show_ir=False):
     source = read_file(input_file)
 
     # Phase 1: Lexical Analysis
@@ -153,6 +155,21 @@ def compile_file(input_file, output_file, show_tokens, show_ast, show_tree,
         print_title("PHASE 4: OPTIMIZATION")
         print("optimizer.py is not in the project yet (Manar's part).")
 
+    # Intermediate Code -> Optimization -> Code Generation (intermediate.py)
+    if show_ir:
+        ir = intermediate.generate_intermediate(ast)
+        print_title(f"INTERMEDIATE CODE ({len(ir)} instructions)")
+        intermediate.show_code(ir)
+
+        optimized, ir_changes = intermediate.optimize(ir)
+        print_title(f"CODE OPTIMIZATION ({len(ir_changes)} changes)")
+        print("\n".join(ir_changes) if ir_changes else "Nothing to optimize.")
+        print_title(f"OPTIMIZED INTERMEDIATE CODE ({len(optimized)} instructions)")
+        intermediate.show_code(optimized)
+
+        print_title("CODE GENERATION (from the optimized intermediate code)")
+        print(intermediate.generate_html(optimized))
+
     # Phase 5: Code Generation
     if "symbols" in inspect.signature(generate).parameters:
         html_code = generate(ast, symbols=symbols)      # with Table of Contents
@@ -202,6 +219,8 @@ def main():
                             help="print the Symbol Table (all headings)")
     arg_parser.add_argument("--optimize", action="store_true",
                             help="print the tree before and after optimization")
+    arg_parser.add_argument("--ir", action="store_true",
+                            help="print intermediate code, optimization and code generation")
     arg_parser.add_argument("--ll1", action="store_true",
                             help="run the LL(1) part (ll1.py)")
     args = arg_parser.parse_args()
@@ -216,7 +235,7 @@ def main():
                      args.tokens, args.ast, args.tree,
                      args.prefix, args.derivation,
                      "report.html" if args.report else None,
-                     args.symbols, args.optimize)
+                     args.symbols, args.optimize, args.ir)
     except SyntaxError as error:
         print_title("SYNTAX ERROR")
         print(error)
