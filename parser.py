@@ -16,6 +16,7 @@ class Parser:
         self.tokens = tokens
         self.pos = 0
         self.last_block_was_adjacent = False   # used to group list / quote lines
+        self.errors = []                        # Error Recovery: all errors are collected here
 
     def current(self):
         return self.tokens[self.pos]
@@ -54,7 +55,16 @@ class Parser:
                 self.advance()
                 continue
 
-            block = self.parse_block()
+            # Error Recovery (panic mode):
+            # if this line has an error, save the message, skip to the
+            # next line and keep going, so we find ALL errors in one run.
+            try:
+                block = self.parse_block()
+            except SyntaxError as error:
+                self.errors.append(str(error))
+                self.skip_to_next_line()
+                self.last_block_was_adjacent = False
+                continue
 
             # consecutive "- item" lines -> one List
             # consecutive "> quote" lines -> one Blockquote
@@ -70,7 +80,17 @@ class Parser:
             self.end_of_line()
 
         self.expect(EOF)
+
+        if self.errors:
+            raise SyntaxError("\n".join(self.errors))
         return document
+
+    def skip_to_next_line(self):
+        """Panic mode: throw away the rest of the bad line (until NEWLINE or EOF)."""
+        while self.current().type not in (NEWLINE, EOF):
+            self.advance()
+        if self.current().type == NEWLINE:
+            self.advance()
 
     def end_of_line(self):
         """After a block: NEWLINE or EOF. Remembers if the next line follows directly."""
@@ -87,33 +107,36 @@ class Parser:
 
         if start.type == HR:
             self.advance()
-            return {"type": "HorizontalRule"}
+            return {"type": "HorizontalRule", "line": start.line}
 
         if start.type == HASH:
             level = len(self.advance().lexeme)   # "#" -> 1, "##" -> 2 ...
             children = self.parse_inlines()
             if not children:
                 self.error(start, "Heading cannot be empty")
-            return {"type": "Heading", "level": level, "children": children}
+            return {"type": "Heading", "level": level, "line": start.line,
+                    "children": children}
 
         if start.type == GT:
             self.advance()
             children = self.parse_inlines()
             if not children:
                 self.error(start, "Blockquote cannot be empty")
-            return {"type": "Blockquote",
-                    "children": [{"type": "Paragraph", "children": children}]}
+            return {"type": "Blockquote", "line": start.line,
+                    "children": [{"type": "Paragraph", "line": start.line,
+                                  "children": children}]}
 
         if start.type == DASH:
             self.advance()
             children = self.parse_inlines()
             if not children:
                 self.error(start, "List item cannot be empty")
-            return {"type": "List",
-                    "items": [{"type": "ListItem", "children": children}]}
+            return {"type": "List", "line": start.line,
+                    "items": [{"type": "ListItem", "line": start.line,
+                               "children": children}]}
 
         children = self.parse_inlines(strip=False)
-        return {"type": "Paragraph", "children": children}
+        return {"type": "Paragraph", "line": start.line, "children": children}
 
     # INLINE* until end of line
     def parse_inlines(self, strip=True):
@@ -165,7 +188,7 @@ class Parser:
             if self.current().type != LBRACKET:
                 self.error(token, "Expected [ after ! in image")
             alt, url = self.parse_link_parts(token, "Image", allow_empty_text=True)
-            return {"type": "Image", "alt": alt, "url": url}
+            return {"type": "Image", "alt": alt, "url": url, "line": token.line}
 
         self.error(token, f"Unexpected token {token.type}")
 
